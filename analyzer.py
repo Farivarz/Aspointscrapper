@@ -3,22 +3,27 @@ import pyperclip
 import time
 import ctypes
 from ctypes import wintypes
+import json
+import os
+from datetime import datetime
+import csv
+import threading
 
 # =================================================================================
-#  تنظیمات سطح پایین ویندوز (Engine)
-#  دقیقاً همان ساختاری که شما دیباگ کردید و کار کرد
+#  Windows‑Low‑Level‑Einstellungen (Engine)
+#  Genau die Struktur, die Sie zuvor debuggt haben und die funktioniert hat
 # =================================================================================
 
-# 1. تنظیم DPI
+# 1. DPI‑Einstellung
 try:
     ctypes.windll.shcore.SetProcessDpiAwareness(1)
 except Exception:
     ctypes.windll.user32.SetProcessDPIAware()
 
-pyautogui.PAUSE = 0.5
+pyautogui.PAUSE = 0.01  # Reduced from 0.5 to 0.01 for faster execution
 pyautogui.FAILSAFE = True
 
-# 2. تعاریف ارسال سیگنال سخت‌افزاری
+# 2. Definition der Hardware‑Signaleingabe
 INPUT_KEYBOARD = 1
 KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_SCANCODE = 0x0008
@@ -26,10 +31,10 @@ SC_A = 0x1E
 SC_C = 0x2E
 SC_CTRL = 0x1D
 
-# نوع ULONG_PTR متناسب با معماری سیستم
+# ULONG_PTR‑Typ je nach Systemarchitektur
 ULONG_PTR = ctypes.c_uint64 if ctypes.sizeof(ctypes.c_void_p) == 8 else ctypes.c_uint32
 
-# --- ساختارهای حیاتی (اینها نباید حذف شوند چون سایز Union را تعیین میکنند) ---
+# --- Wichtige Strukturen (dürfen nicht entfernt werden, bestimmen die Größe der Union) ---
 class KEYBDINPUT(ctypes.Structure):
     _fields_ = [("wVk", wintypes.WORD),
                 ("wScan", wintypes.WORD),
@@ -59,6 +64,130 @@ class INPUT(ctypes.Structure):
     _fields_ = [("type", wintypes.DWORD),
                 ("ii", INPUT_I)]
 
+# =================================================================================
+#  Maussteuerung und ESC‑Taste (Maus sperren + Stopp mit ESC)
+# =================================================================================
+
+user32 = ctypes.windll.user32
+kernel32 = ctypes.windll.kernel32
+
+WH_MOUSE_LL = 14
+LLMHF_INJECTED = 0x00000001
+VK_ESCAPE = 0x1B
+
+
+class MSLLHOOKSTRUCT(ctypes.Structure):
+    _fields_ = [
+        ("pt", wintypes.POINT),
+        ("mouseData", wintypes.DWORD),
+        ("flags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ULONG_PTR),
+    ]
+
+
+LowLevelMouseProc = ctypes.WINFUNCTYPE(
+    ctypes.c_long, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM
+)
+
+mouse_hook = None
+mouse_callback = None
+stop_requested = False  # Wird True, wenn ESC gedrückt wurde
+input_blocked = False   # Gibt an, ob BlockInput aktuell aktiv ist
+
+
+def low_level_mouse_proc(nCode, wParam, lParam):
+    """
+    Low‑Level‑Maus‑Hook:
+    - durch das System injizierte Ereignisse (SendInput/pyautogui) werden erlaubt
+    - physische Benutzereingaben mit der Maus werden blockiert
+    """
+    global mouse_hook
+    if nCode < 0:
+        return user32.CallNextHookEx(mouse_hook, nCode, wParam, lParam)
+
+    info = ctypes.cast(lParam, ctypes.POINTER(MSLLHOOKSTRUCT)).contents
+
+    # Wenn das Ereignis injiziert (systemseitig) ist, durchlassen
+    if info.flags & LLMHF_INJECTED:
+        return user32.CallNextHookEx(mouse_hook, nCode, wParam, lParam)
+
+    # Andernfalls das Mausereignis des Benutzers blockieren
+    return 1
+
+
+def mouse_and_hotkey_loop():
+    """
+    Separater Thread für:
+    - Sperren der Maus (WH_MOUSE_LL‑Hook)
+    - Ausführen der Message‑Loop, damit der Hook aktiv bleibt
+    Wenn stop_requested=True wird, werden die Hooks wieder freigegeben.
+    """
+    global mouse_hook, mouse_callback, stop_requested
+
+    mouse_callback = LowLevelMouseProc(low_level_mouse_proc)
+    mouse_hook = user32.SetWindowsHookExW(
+        WH_MOUSE_LL, mouse_callback, kernel32.GetModuleHandleW(None), 0
+    )
+    if not mouse_hook:
+        print("WARNING: Konnte die Maus nicht sperren (SetWindowsHookEx fehlgeschlagen).")
+
+    msg = wintypes.MSG()
+    while not stop_requested:
+        res = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
+        if res == 0 or res == -1:
+            break
+
+        user32.TranslateMessage(ctypes.byref(msg))
+        user32.DispatchMessageW(ctypes.byref(msg))
+
+    # آزاد کردن هوک و هات‌کی
+    if mouse_hook:
+        user32.UnhookWindowsHookEx(mouse_hook)
+        mouse_hook = None
+
+
+def set_input_blocked(block: bool) -> bool:
+    """
+    Aktiviert/deaktiviert BlockInput, um physische Maus‑/Tastatureingaben zu sperren.
+    Gibt True zurück, wenn der Aufruf erfolgreich war.
+    """
+    global input_blocked
+    try:
+        if user32.BlockInput(bool(block)):
+            input_blocked = block
+            if block:
+                print("BlockInput aktiviert: Physische Maus‑/Tastatureingaben werden gesperrt.")
+            else:
+                print("BlockInput deaktiviert: Steuerung wurde dem Benutzer zurückgegeben.")
+            return True
+        else:
+            print("WARNING: BlockInput konnte nicht ausgeführt werden (Rückgabewert = 0).")
+            return False
+    except Exception as e:
+        print(f"WARNING: BlockInput fehlgeschlagen: {e}")
+        return False
+
+
+def esc_stop_requested():
+    """
+    Prüft, ob der Benutzer ESC gedrückt hat.
+    Falls ja, wird stop_requested auf True gesetzt.
+    """
+    global stop_requested
+    if stop_requested:
+        return True
+
+    # Das höchste Bit ist 1, wenn die Taste im Zustand „down“ ist
+    if user32.GetAsyncKeyState(VK_ESCAPE) & 0x8000:
+        stop_requested = True
+        print("ESC empfangen -> Skript wird gestoppt und die Maus freigegeben.")
+        # Eingaben für den Benutzer wieder freigeben
+        set_input_blocked(False)
+        return True
+
+    return False
+
 def send_input(scancode, press=True):
     i = INPUT()
     i.type = INPUT_KEYBOARD
@@ -71,213 +200,311 @@ def send_input(scancode, press=True):
     ctypes.windll.user32.SendInput(1, ctypes.byref(i), ctypes.sizeof(i))
 
 def hardware_ctrl_c():
-    """ارسال Ctrl+C سخت‌افزاری"""
-    send_input(SC_CTRL, True); time.sleep(0.01)
-    send_input(SC_C, True); time.sleep(0.01)
-    send_input(SC_C, False); time.sleep(0.01)
-    send_input(SC_CTRL, False); time.sleep(0.01)
+    """Hardware‑Ctrl+C senden"""
+    send_input(SC_CTRL, True)
+    send_input(SC_C, True)
+    send_input(SC_C, False)
+    send_input(SC_CTRL, False)
+    time.sleep(0.01)  # Single sleep after all inputs
 
 def hardware_select_all():
-    """ارسال Ctrl+A سخت‌افزاری"""
-    send_input(SC_CTRL, True); time.sleep(0.01)
-    send_input(SC_A, True); time.sleep(0.01)
-    send_input(SC_A, False); time.sleep(0.01)
-    send_input(SC_CTRL, False); time.sleep(0.1)
+    """Hardware‑Ctrl+A senden (Alles markieren)"""
+    send_input(SC_CTRL, True)
+    send_input(SC_A, True)
+    send_input(SC_A, False)
+    send_input(SC_CTRL, False)
+    time.sleep(0.05)  # Reduced from 0.1 to 0.05
 
 # =================================================================================
-#  تابع استخراج فیلد (با منطق دیباگ شده شما)
+#  Feld‑Extraktionsfunktion (mit Ihrer bereits getesteten Logik)
 # =================================================================================
 
 def extract_field(x, y, field_name):
-    # افست 40 پیکسلی برای کلیک وسط فیلد
-    target_x = x + 40
+    # Verwendung der exakten übergebenen Position (kein Offset)
+    target_x = x
     target_y = y
 
-    # پاکسازی کلیپ‌بورد
+    # Zwischenablage leeren
     pyperclip.copy("")
     
-    # حرکت به موقعیت
-    pyautogui.moveTo(target_x, target_y, duration=0.05)
+    # Zur Position bewegen (schnelle Bewegung)
+    pyautogui.moveTo(target_x, target_y, duration=0.01)
     
-    # متد اصلی: 3 بار کلیک (که در تست شما جواب داد)
-    pyautogui.click(clicks=3, interval=0.01)
-    time.sleep(0.1)
+    # Hauptmethode: 3‑fach‑Klick (hat in Ihrem Test funktioniert)
+    pyautogui.click(clicks=3, interval=0.005)
+    time.sleep(0.03)  # Reduced from 0.1 to 0.03
     
-    # کپی
+    # Kopieren
     hardware_ctrl_c()
-    time.sleep(0.1)
+    time.sleep(0.02)  # Reduced from 0.1 to 0.02
     
     val = pyperclip.paste().strip()
     
-    # متد دوم (Fallback): اگر خالی بود، کلیک ساده + Ctrl+A
+    # Zweite Methode (Fallback): wenn leer, einfacher Klick + Ctrl+A
     if not val:
         pyautogui.click(target_x, target_y)
-        time.sleep(0.1)
+        time.sleep(0.02)  # Reduced from 0.1 to 0.02
         hardware_select_all()
-        time.sleep(0.2) # زمان برای هایلایت شدن
+        time.sleep(0.05)  # Reduced from 0.2 to 0.05
         hardware_ctrl_c()
-        time.sleep(0.1)
+        time.sleep(0.02)  # Reduced from 0.1 to 0.02
         val = pyperclip.paste().strip()
 
-    status = val if val else "[EMPTY]"
-    print(f"      > {field_name}: {status}")
+    # Nur den Wert zurückgeben; Feld‑Logs wurden entfernt, um das Terminal schlank zu halten
     return val
 
 # =================================================================================
-#  پیکربندی مراحل (STEPS CONFIGURATION)
+#  Schrittkonfiguration (STEPS CONFIGURATION)
 # =================================================================================
 
 STEPS_CONFIG = {
-    "Step 2 (Adress)": {
-        "tab_click": None, 
+    # JSON‑Schritt 3: Haupt‑Adressseite
+    "Step 3 (Adress)": {
+        "tab_click": None,
         "fields": {
-             "Name 1": (801, 349), "Name 2": (801, 385), "Name 3": (799, 417), "Name 4": (799, 450),
-             "Strasse": (800, 515), "Postf.": (749, 549), "Ort": (849, 580), "Land": (672, 615),
-             "Telefon": (849, 679), "Telefax": (800, 715), "Mobil": (799, 748), "e-mail": (799, 779),
-             "WWW": (801, 815), "Ordner": (799, 847), "Matchcode": (1648, 351), "Kurzname": (1650, 383),
-             "ILN": (1547, 448), "PLZ Str": (1600, 514), "PLZ PF": (1566, 549), "In/Ausland": (1549, 613),
-             "Sprache": (1535, 676), "Sachbearb": (1542, 711)
-        }
+            "Name1": (796, 350),
+            "Name2": (799, 384),
+            "Name3": (799, 416),
+            "Name4": (799, 449),
+            "Strasse": (802, 515),
+            "Postf": (765, 550),
+            "Ort": (899, 579),
+            "Land": (655, 616),
+            "Telefon": (799, 683),
+            "Fax": (801, 712),
+            "Mobil": (794, 747),
+            "Email": (791, 779),
+            "WWW": (898, 813),
+            "Ordner": (776, 848),
+            "Matchcode": (1599, 350),
+            "Kurzname": (1601, 383),
+            "ILN": (1578, 448),
+            "PLZ_Str": (1581, 517),
+            "PLZ_PF": (1577, 550),
+            "In_Ausland": (1546, 614),
+            "Sprache": (1534, 678),
+            "Sachbearb": (1535, 715),
+        },
     },
-    "Step 3 (Pflege Zusatz)": {
-        "tab_click": (800, 199), 
+    # JSON‑Schritt 4: Rechnung / Lieferschein EDI
+    "Step 4 (Pflege Zusatz)": {
+        # aus JSON‑Schritt 3 -> point_index 26 (nextstep)
+        "tab_click": (599, 201),
         "fields": {
-            "Rechnung EDI": (999, 317), "Lieferschein EDI": (999, 350), "NVE 2023": (998, 375)
-        }
+            "Rechnung_EDI_Nr": (999, 318),
+            "Lieferschein_EDI_Nr": (994, 354),
+        },
     },
-    "Step 4 (EG-Segment)": {
-        "tab_click": (749, 202),
-        "fields": { 
-            "Branche": (1198, 416), "Land": (777, 518), "ID-Nummer": (899, 547),
-            "Lfd-Nummer": (789, 579), "Steuernummer": (849, 648), "Belegnummer": (948, 775), "Datum": (838, 815)
-        }
+    # JSON‑Schritt 5: EG‑Segment
+    "Step 5 (EG-Segment)": {
+        # aus JSON‑Schritt 4 -> point_index 29 (nextstep)
+        "tab_click": (739, 200),
+        "fields": {
+            "Branche": (1200, 416),
+            "Land": (771, 519),
+            "ID_Nummer": (896, 549),
+            "Lfd_Nummer": (778, 582),
+            "Steuernummer": (919, 649),
+        },
     },
-    "Step 5 (Versand-Segment)": {
-        "tab_click": (1032, 199),
-        "fields": { 
-            "Fracht": (899, 313), "Fracht frei ab": (850, 348), "Fracht frei kg": (849, 382),
-            "Vers.Tour": (824, 449), "Versandart": (831, 482), "Versandzeit": (800, 514),
-            "Lieferbed": (837, 581), "Ausl-Lagerort": (879, 650), "Lagerhierarchie": (823, 675)
-        }
+    # JSON‑Schritt 6: Versand‑Segment
+    "Step 6 (Versand-Segment)": {
+        # aus JSON‑Schritt 5 -> point_index 35 (nextstep)
+        "tab_click": (1015, 201),
+        "fields": {
+            "Versandart": (814, 483),
+            "Lieferbed": (820, 583),
+        },
     },
-    "Step 6 (Zahlungsbed)": {
-        "tab_click": (1172, 198),
-        "fields": { 
-            "Zahlungs-Bed": (961, 418), "Tage 1": (636, 583), "Skonto 1": (1224, 580),
-            "Tage 2": (635, 614), "Skonto 2": (1221, 614), "Tage 3": (642, 645), "Skonto 3": (1222, 646)
-        }
+    # JSON‑Schritt 7: Zahlungsbedingungen
+    "Step 7 (Zahlungsbed)": {
+        # aus JSON‑Schritt 6 -> point_index 38 (nextstep)
+        "tab_click": (1161, 202),
+        "fields": {
+            "Zahlungbed_Schluessel": (954, 415),
+            "Tage1": (651, 582),
+            "Skonto1": (1213, 582),
+            "Tage2": (650, 615),
+            "Skonto2": (1213, 615),
+            "Tage3": (645, 648),
+            "Skonto3": (1215, 649),
+        },
     },
-    "Step 7 (WWS-Segment 1)": {
-        "tab_click": (1309, 199),
-        "fields": { 
-            # کلیک 20 حذف شد
-            "Verkaufsgebiet": (801, 285), "Hauptgruppe": (794, 319), "Untergruppe": (799, 350),
-            "Zielgruppe": (800, 383), "Konditionsgr": (845, 418), "Statistik-Nr": (847, 456),
-            "Verbandsnr": (917, 483), "Verb.Mitglied": (900, 514), "Artikellistung": (780, 551),
-            "Haupt-Vertr": (797, 583), "Prov.Schlussel 1": (797, 613), "Tour 1": (792, 648),
-            "Tour 1 Wert": (849, 651), "Unter-Vertr": (780, 678), "Prov.Schlussel 2": (776, 718),
-            "Tour 2": (775, 747), "Tour 2 Wert": (849, 747), "Kundenart": (768, 779),
-            "Sperr-Kz": (773, 813), "Anteil 1": (1730, 613), # Pflege Verkauf removed
-            "Anteil 2": (1742, 718), "Ab": (1737, 811)
-        }
+    # JSON‑Schritt 8: WWS‑Segment 1
+    "Step 8 (WWS-Segment 1)": {
+        # aus JSON‑Schritt 7 -> point_index 46 (nextstep)
+        "tab_click": (1304, 199),
+        "fields": {
+            "Verkaufsgebiet": (774, 286),
+            "Hauptgrupper": (773, 316),
+            "Zielgruppe": (769, 383),
+            "Konditionsgruppe": (766, 413),
+            "Statistiknummer": (766, 449),
+            "Artikellistung": (765, 549),
+            "Haupt_Vert": (762, 584),
+            "Prov_Schluessel": (762, 610),
+            "Tour1": (760, 647),
+            "Tour1_LfdNr": (843, 646),
+            "Unter_Vert": (763, 678),
+            "Prov_Schluessel2": (761, 716),
+            "Tour2": (759, 749),
+            "Tour2_LfdNr": (841, 747),
+            "Kundenart": (762, 783),
+            "Sperr_Kz": (764, 812),
+            "Sperr_Kz_Datum": (1738, 811),
+            "Prov1_Anteil": (1743, 617),
+            "Prov2_Anteil": (1732, 710),
+        },
     },
-    "Step 8 (WWS-Segment 2)": {
-        "tab_click": (1466, 200),
-        "fields": { 
-            "Ansprechpartner": (1049, 316), "Lief.Nr": (979, 349), "Wahrung": (1049, 383),
-            "Mehrwertsteuer": (849, 416), "Bonitats": (846, 449), "Teillieferung": (850, 483),
-            "Abrechnungsart": (847, 516), "Abrech.Periode": (851, 544), "Preishierarchie": (1047, 582),
-            "Preisliste": (851, 619), "Zu/Absch": (851, 650), "Valutatage": (848, 672),
-            "Konsignat": (997, 712), "Etikettenart": (853, 745), "Kreditlimit": (850, 817),
-            "Kreditversich": (1101, 845), "Kreditvers 2": (1593, 846), 
-            "Kreditvers 3": (851, 846), "Kundenlager": (1101, 845), "Kreditvers 4": (1584, 817) 
-        }
+    # JSON‑Schritt 9: WWS‑Segment 2
+    "Step 9 (WWS-Segment 2)": {
+        # aus JSON‑Schritt 8 -> point_index 66 (nextstep)
+        "tab_click": (1469, 198),
+        "fields": {
+            "Ansprechpartner": (924, 315),
+            "Waehrung": (908, 381),
+            "Mehrwertsteuer": (851, 418),
+            "Teillieferung": (849, 486),
+            "Abrechnungsart": (840, 520),
+        },
     },
-    "Step 9 (WWS-Segment 3)": {
-        "tab_click": (1633, 197),
-        "fields": { 
-            "Versandadr": (952, 349), "Rechnungsadr": (950, 379), "Angebotsadr": (948, 416),
-            "Auftragsbest": (950, 448), "Abweich": (947, 476), "Text-Schl": (1498, 478),
-            "Kopien AN": (847, 577), "Kopien AB": (927, 582), "Kopien LI": (994, 576),
-            "Kopien RE": (1066, 574), "Kopien GU": (1138, 576), "Verpack": (847, 680),
-            "Frachtkost": (852, 713), "Bonustaffel": (1591, 612), "Festbonus": (1591, 648),
-            "Wert 1": (816, 775), "Autom.Freigabe": (931, 808), "Grune Punkt": (1581, 679),
-            "Maut": (1579, 725), "Menge 1": (1609, 776), "Menge 2": (1595, 811), "Menge 3": (1622, 837)
-        }
+    # JSON‑Schritt 10: WWS‑Segment 3
+    "Step 10 (WWS-Segment 3)": {
+        # aus JSON‑Schritt 9 -> point_index 72 (nextstep)
+        "tab_click": (1609, 200),
+        "fields": {
+            "Versandadresse": (920, 354),
+            "Rechnungsadresse": (917, 385),
+            "Angebotadresse": (913, 417),
+            "Auftragsadresse": (907, 448),
+            "Abweich_Debitor": (905, 483),
+        },
     },
-    "Step 10 (Kommunikation)": {
-        "tab_click": (1743, 201),
-        "fields": { 
-            "Angebot": (1049, 379), "Auftragsbest": (1049, 415), "Proforma": (1048, 448),
-            "Picking": (1049, 481), "Lieferschein": (1049, 549), "Rechnung": (1050, 675),
-            "Edifact 1": (1549, 383), "Edifact 2": (1549, 415), "Edifact 3": (1547, 447),
-            "Edifact 4": (1547, 486), "EdiLf": (1584, 547), "EdiRe": (1594, 672),
-            "Fax 1": (1743, 377), "Fax 2": (1728, 423), "Fax 3": (1729, 449),
-            "Fax 4": (1728, 482), "Fax 5": (1723, 544), "Fax 6": (1735, 678)
-        }
-    }
 }
 
 # =================================================================================
-#  اجرای اصلی
+#  Hauptausführung
 # =================================================================================
 
 def process_customer(customer_id):
-    print(f"\n>>> شروع مشتری: {customer_id}")
-    
-    # --- Step 1: جستجو ---
-    pyautogui.click(747, 251, clicks=2)
+    # Wenn ESC gedrückt wurde, diesen Kunden überspringen
+    if esc_stop_requested():
+        return {}
+    # --- Schritt 1: Suche (basierend auf JSON: Kundennummer) ---
+    # JSON‑Schritt 1, point_index 1: x=749, y=250
+    pyautogui.click(749, 250, clicks=2)
     pyautogui.press('backspace')
     pyautogui.write(customer_id)
     pyautogui.press('enter')
-    time.sleep(2.5)
+    time.sleep(1.0)  # Reduced from 2.5 to 1.0
 
-    pyautogui.rightClick(703, 392)
-    time.sleep(0.5)
-    pyautogui.click(790, 449) # Aktivieren
-    print("    منتظر باز شدن فرم (۵ ثانیه)...")
-    time.sleep(5)
+    # JSON‑Schritt 2, point_index 2: Rechtsklick
+    pyautogui.rightClick(700, 390)
+    time.sleep(0.2)  # Reduced from 0.5 to 0.2
+    # JSON‑Schritt 2, point_index 3: Anzeigen
+    pyautogui.click(762, 448) # Anzeigen / Aktivieren
+    time.sleep(2.0)  # Reduced from 5 to 2.0
 
     all_data = {}
 
-    # --- حلقه مراحل 2 تا 10 ---
+    # --- Schleife über die Schritte 3 bis 10 ---
     for step_name, config in STEPS_CONFIG.items():
-        print(f"    -> در حال انجام: {step_name}")
-        
-        # کلیک تب (اگر باشد)
+        if esc_stop_requested():
+            break
+        # Tab anklicken (falls vorhanden)
         if config["tab_click"]:
             tx, ty = config["tab_click"]
             pyautogui.click(tx, ty)
-            time.sleep(2) # افزایش زمان لود تب برای اطمینان
+            time.sleep(0.5)  # Reduced from 2 to 0.5
         
-        # استخراج فیلدها
+        # Felder auslesen
         step_data = {}
         for fname, (fx, fy) in config["fields"].items():
             step_data[fname] = extract_field(fx, fy, fname)
         
         all_data[step_name] = step_data
 
-    # --- خروج (Cancel) ---
-    print("    -> پایان. بستن پنجره...")
+    # --- Schließen (Cancel) ---
     pyautogui.click(1481, 924) 
-    time.sleep(2)
+    time.sleep(0.5)  # Reduced from 2 to 0.5
     
     return all_data
 
+def append_customer_to_ndjson(file_path, customer_record):
+    """
+    Live‑Schreiben auf die Festplatte im JSON‑Lines‑Format (eine Zeile = ein Kunde).
+    Diese Methode arbeitet ohne das komplette Einlesen der Datei in den RAM und eignet sich für sehr große Datenmengen.
+    """
+    with open(file_path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(customer_record, ensure_ascii=False) + "\n")
+
+
 if __name__ == "__main__":
-    customers = ["1003003", "1004000"]
-    print("برنامه ۵ ثانیه دیگر شروع می‌شود...")
+    # Pfad zur CSV‑Datei mit der Kundenliste
+    csv_path = "customers.csv"
+
+    if not os.path.exists(csv_path):
+        print(f"ERROR: Datei {csv_path} wurde nicht gefunden. Bitte im Projektordner ablegen.")
+        raise SystemExit(1)
+
+    # Eindeutigen Ausgabeordner für diesen Lauf erzeugen
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    base_dir = os.path.join("journeys", f"analyzer_run_{timestamp}")
+    os.makedirs(base_dir, exist_ok=True)
+
+    final_json_path = os.path.join(base_dir, "final_data.jsonl")
+    print("Das Programm startet in 5 Sekunden ...")
+    print(f"Ausgabeverzeichnis: {base_dir}")
+    print(f"Zieldatei (JSON Lines): {final_json_path}")
+    print("Zum Anhalten bitte die ESC‑Taste drücken.")
+
+    # Thread für Maussperre und Message‑Loop starten
+    hooks_thread = threading.Thread(target=mouse_and_hotkey_loop, daemon=True)
+    hooks_thread.start()
+
+    # Physische Eingaben des Benutzers sperren (Maus + Tastatur)
+    set_input_blocked(True)
+
     time.sleep(5)
-    
-    for cid in customers:
+
+    # Kunden zeilenweise aus der CSV‑Datei lesen (ohne alles in den RAM zu laden)
+    with open(csv_path, newline="", encoding="utf-8-sig") as csvfile:
+        reader = csv.DictReader(csvfile)
+
+        if "customer_number" not in (reader.fieldnames or []):
+            print("ERROR: Spalte 'customer_number' wurde in der Datei customers.csv nicht gefunden.")
+            set_input_blocked(False)
+            raise SystemExit(1)
+
         try:
-            data = process_customer(cid)
-            # ذخیره فایل
-            with open(f"FinalResult_{cid}.txt", "w", encoding="utf-8") as f:
-                for step, content in data.items():
-                    f.write(f"\n=== {step} ===\n")
-                    for k, v in content.items():
-                        f.write(f"{k}: {v}\n")
-            print(f"*** داده‌های {cid} ذخیره شد. ***")
-        except Exception as e:
-            print(f"ERROR: {e}")
+            for idx, row in enumerate(reader, start=1):
+                if esc_stop_requested():
+                    print("ESC wurde bereits gedrückt. Verarbeitung der restlichen Kunden wird beendet.")
+                    break
+
+                cid = (row.get("customer_number") or "").strip()
+                if not cid:
+                    continue
+
+                try:
+                    data = process_customer(cid)
+
+                    # Konstruktion des Kundendatensatzes für das Schreiben auf die Festplatte
+                    customer_record = {
+                        "customer_id": cid,
+                        "steps": data,  # gleiche Struktur wie all_data
+                    }
+
+                    # Live‑Schreiben auf die Festplatte (ohne alle Kunden im RAM zu halten)
+                    append_customer_to_ndjson(final_json_path, customer_record)
+                    # nur eine Zeile pro Kunde im Terminal
+                    print(f"--- customer {cid} done")
+
+                    # Zwischenablage nach jedem Kunden leeren
+                    pyperclip.copy("")
+
+                except Exception as e:
+                    print(f"--- customer {cid} error: {e}")
+        finally:
+            # Sicherheits‑Unblock, falls das Skript regulär oder per ESC endet
+            set_input_blocked(False)
