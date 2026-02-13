@@ -1,0 +1,23 @@
+[
+    {
+        "step_index": 1,
+        "x": 992,
+        "y": 317,
+        "label": "Field_Step_1",
+        "type": "click"
+    },
+    {
+        "step_index": 2,
+        "x": 993,
+        "y": 352,
+        "label": "Field_Step_2",
+        "type": "click"
+    },
+    {
+        "step_index": 3,
+        "x": 735,
+        "y": 200,
+        "label": "Field_Step_3",
+        "type": "click"
+    }
+]

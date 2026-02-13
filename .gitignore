@@ -1,0 +1,27 @@
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# IDE / OS junk
+.VSCode/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Debug and large generated outputs
+debug/
+*.log
+FinalResult_*.txt
+map_visual_*.png
+final_map_*.png
+calibrated_map_*.png
+Step*.png
+step*.png
+temp_*.png
+
+# User-specific journey recordings (keep structure locally, not in repo)
+journeys/
+

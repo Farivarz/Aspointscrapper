@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="row g-4">
+  <div class="col-12 col-xl-4">
+    <div class="card glass-card h-100">
+      <div class="card-body">
+        <h5 class="card-title mb-2">Neue Journey anlegen</h5>
+        <p class="text-muted small mb-3">
+          1. Namen vergeben &nbsp;·&nbsp;
+          2. Mapping-Fenster nutzen &nbsp;·&nbsp;
+          3. Schritte hier prüfen &amp; bearbeiten
+        </p>
+        <form method="post" action="{{ url_for('new_journey') }}" class="mt-2">
+          <div class="mb-3">
+            <label for="name" class="form-label">Journey-Name</label>
+            <input
+              type="text"
+              class="form-control"
+              id="name"
+              name="name"
+              placeholder="z.B. Customer Scrap"
+              required
+            />
+          </div>
+          <button type="submit" class="btn btn-primary w-100">
+            Journey starten
+          </button>
+          <p class="text-muted small mt-2 mb-0">
+            Nach dem Start öffnet sich das bekannte Mapping-Fenster
+            (<code>scaner2.py</code>). Dort definieren Sie wie gewohnt die
+            Punkte. Anschließend sehen Sie alle Daten hier im Browser.
+          </p>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-12 col-xl-8">
+    <div class="card glass-card h-100">
+      <div class="card-body">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <div>
+            <h5 class="card-title mb-0">Journey Catalogue</h5>
+            <p class="text-muted small mb-0">
+              Übersicht aller aufgenommenen Journeys mit Thumbnail-Vorschau,
+              Status &amp; Verwaltung.
+            </p>
+          </div>
+        </div>
+
+        {% if not journeys %}
+        <div class="text-muted small">
+          Noch keine Journeys vorhanden. Legen Sie auf der linken Seite die erste
+          Journey an.
+        </div>
+        {% else %}
+        <div class="table-responsive">
+          <table class="table align-middle mb-0">
+            <thead>
+              <tr>
+                <th class="d-none d-sm-table-cell">Thumbnail</th>
+                <th>Name</th>
+                <th class="d-none d-md-table-cell">Erstellt am</th>
+                <th>Status</th>
+                <th class="text-end">Aktionen</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for j in journeys %}
+              <tr>
+                <td class="d-none d-sm-table-cell">
+                  {% if j.map_file %}
+                  <img
+                    src="{{ url_for('journey_file', journey_id=j.id, filename=j.map_file) }}"
+                    alt="Map {{ j.name }}"
+                    class="journey-thumb"
+                  />
+                  {% else %}
+                  <span class="text-muted small">–</span>
+                  {% endif %}
+                </td>
+                <td>
+                  <div class="fw-semibold">{{ j.name }}</div>
+                  <div class="text-muted small">{{ j.id }}</div>
+                </td>
+                <td class="d-none d-md-table-cell">
+                  <span class="text-muted small">
+                    {{ j.created_at or '–' }}
+                  </span>
+                </td>
+                <td>
+                  {% if j.status == 'completed' %}
+                  <span class="badge bg-success-subtle text-success-emphasis rounded-pill">
+                    Fertig
+                  </span>
+                  {% else %}
+                  <span class="badge bg-warning-subtle text-warning-emphasis rounded-pill">
+                    Offen
+                  </span>
+                  {% endif %}
+                </td>
+                <td class="text-end">
+                  <a
+                    href="{{ url_for('journey_detail', journey_id=j.id) }}"
+                    class="btn btn-sm btn-outline-primary me-2"
+                  >
+                    Öffnen
+                  </a>
+                  <form
+                    method="post"
+                    action="{{ url_for('delete_journey', journey_id=j.id) }}"
+                    class="d-inline"
+                    onsubmit="return confirm('Journey wirklich löschen?');"
+                  >
+                    <button type="submit" class="btn btn-sm btn-outline-danger">
+                      Löschen
+                    </button>
+                  </form>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+

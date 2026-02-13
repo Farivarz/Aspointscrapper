@@ -1,0 +1,51 @@
+[
+    {
+        "step_index": 1,
+        "x": 770,
+        "y": 517,
+        "label": "Field_Step_1",
+        "type": "click"
+    },
+    {
+        "step_index": 2,
+        "x": 874,
+        "y": 550,
+        "label": "Field_Step_2",
+        "type": "click"
+    },
+    {
+        "step_index": 3,
+        "x": 781,
+        "y": 580,
+        "label": "Field_Step_3",
+        "type": "click"
+    },
+    {
+        "step_index": 4,
+        "x": 895,
+        "y": 646,
+        "label": "Field_Step_4",
+        "type": "click"
+    },
+    {
+        "step_index": 5,
+        "x": 837,
+        "y": 780,
+        "label": "Field_Step_5",
+        "type": "click"
+    },
+    {
+        "step_index": 6,
+        "x": 822,
+        "y": 812,
+        "label": "Field_Step_6",
+        "type": "click"
+    },
+    {
+        "step_index": 7,
+        "x": 1026,
+        "y": 201,
+        "label": "Field_Step_7",
+        "type": "click"
+    }
+]

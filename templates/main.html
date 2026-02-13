@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="row g-4">
+  <div class="col-12 col-xl-6">
+    <div class="card glass-card h-100">
+      <div class="card-body">
+        <h5 class="card-title mb-2">Welcome to Journey Studio</h5>
+        <p class="text-muted small mb-3">
+          Steuern Sie Ihre Bildschirm-Journeys komfortabel über den Browser:
+          neue Journeys anlegen, Mapping-Fenster öffnen, Schritte prüfen und die
+          JSON-Daten direkt bearbeiten.
+        </p>
+        <div class="d-flex flex-wrap gap-2 mb-3">
+          <a href="{{ url_for('new_journey') }}" class="btn btn-primary">
+            Neue Journey starten
+          </a>
+          <a href="{{ url_for('journeys') }}" class="btn btn-outline-primary">
+            Journey Catalogue öffnen
+          </a>
+        </div>
+        <p class="text-muted small mb-0">
+          Tipp: Legen Sie pro Use-Case oder Kunde eine eigene Journey an
+          (z.&nbsp;B. <em>Customer Scrap</em>), um Ihre Abläufe sauber zu
+          strukturieren.
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-12 col-xl-6">
+    <div class="card glass-card h-100">
+      <div class="card-body">
+        <h5 class="card-title mb-3">Übersicht</h5>
+        <div class="d-flex flex-wrap gap-3">
+          <div class="stat-pill">
+            <div class="stat-label">Journeys gesamt</div>
+            <div class="stat-value">{{ stats.total }}</div>
+          </div>
+          <div class="stat-pill stat-pill-success">
+            <div class="stat-label">Fertig</div>
+            <div class="stat-value">{{ stats.completed }}</div>
+          </div>
+          <div class="stat-pill stat-pill-warning">
+            <div class="stat-label">Offen</div>
+            <div class="stat-value">{{ stats.pending }}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+

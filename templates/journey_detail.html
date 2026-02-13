@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="row g-4 journey-detail-layout">
+  <div class="col-12 col-xl-4 journey-detail-left">
+    <div class="card glass-card h-100">
+      <div class="card-body">
+        <h5 class="card-title mb-1">{{ journey.name }}</h5>
+        <p class="text-muted small mb-3">
+          ID: {{ journey.id }}<br />
+          Erstellt: {{ journey.created_at or '–' }}
+        </p>
+
+        <div class="mb-3">
+          <span class="text-muted small d-block mb-1">Status</span>
+          {% if journey.status == 'completed' %}
+          <span class="badge bg-success-subtle text-success-emphasis rounded-pill">
+            Fertig – JSON vorhanden
+          </span>
+          {% else %}
+          <span class="badge bg-warning-subtle text-warning-emphasis rounded-pill">
+            Offen – bitte Mapping-Fenster abschließen
+          </span>
+          {% endif %}
+        </div>
+
+        {% if journey.map_file %}
+        <div class="mb-3">
+          <span class="text-muted small d-block mb-2">Visuelle Karte</span>
+          <a
+            href="{{ url_for('journey_file', journey_id=journey.id, filename=journey.map_file) }}"
+            target="_blank"
+          >
+            <img
+              src="{{ url_for('journey_file', journey_id=journey.id, filename=journey.map_file) }}"
+              class="img-fluid rounded border"
+              alt="Journey Map"
+            />
+          </a>
+        </div>
+        {% endif %}
+
+        {% if not json_data %}
+        <p class="text-muted small mb-0">
+          Es wurde noch keine JSON-Datei gefunden. Schließen Sie die Aufnahme im
+          Mapping-Fenster mit <kbd>Enter</kbd> ab und laden Sie diese Seite neu.
+        </p>
+        {% else %}
+        <p class="text-muted small mb-0">
+          Unten sehen Sie eine strukturierte Übersicht aller Schritte sowie den
+          kompletten JSON-Inhalt zur Bearbeitung.
+        </p>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <div class="col-12 col-xl-8 journey-detail-right">
+    {% if json_data %}
+    <div class="card glass-card mb-4">
+      <div class="card-body">
+        <h6 class="card-title mb-3">Schritte &amp; Punkte</h6>
+        {% for step in json_data["steps"] %}
+        <div class="step-block mb-3">
+          <div class="d-flex justify-content-between align-items-center mb-1">
+            <div class="fw-semibold">
+              Schritt {{ step["step_number"] }}
+            </div>
+            <div class="text-muted small">
+              {{ step["points_count"] }} Punkt(e)
+            </div>
+          </div>
+          {% if step["screenshot_path"] %}
+          <div class="text-muted small mb-1">
+            Screenshot: {{ step["screenshot_path"] }}
+          </div>
+          {% endif %}
+          {% if step["points"] %}
+          <div class="table-responsive small">
+            <table class="table table-sm mb-0">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Name</th>
+                  <th>Aktion</th>
+                  <th>X</th>
+                  <th>Y</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for p in step["points"] %}
+                <tr>
+                  <td>{{ p["point_index"] }}</td>
+                  <td>{{ p["name"] }}</td>
+                  <td>{{ p["action"] }}</td>
+                  <td>{{ p["x"] }}</td>
+                  <td>{{ p["y"] }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="card glass-card">
+      <div class="card-body">
+        <h6 class="card-title mb-3">JSON bearbeiten</h6>
+        <p class="text-muted small">
+          Hier können Sie die komplette Journey-JSON komfortabel anpassen. Beim
+          Speichern wird die Datei im Journey-Ordner überschrieben. Achten Sie
+          darauf, dass das JSON weiterhin gültig bleibt.
+        </p>
+        <form method="post">
+          <div class="mb-3">
+            <textarea
+              name="json_content"
+              rows="18"
+              class="form-control font-monospace json-editor"
+            >{{ json_text }}</textarea>
+          </div>
+          <div class="d-flex justify-content-between">
+            <a href="{{ url_for('journeys') }}" class="btn btn-outline-secondary">
+              Zur Übersicht
+            </a>
+            <button type="submit" class="btn btn-primary">
+              Änderungen speichern
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+    {% else %}
+    <div class="card glass-card">
+      <div class="card-body">
+        <h6 class="card-title mb-2">Noch keine JSON-Datei vorhanden</h6>
+        <p class="text-muted small mb-0">
+          Bitte schließen Sie die Journey im Mapping-Fenster mit
+          <kbd>Enter</kbd> ab und laden Sie diese Seite anschließend neu. Dann
+          erscheinen hier die Schritte und die bearbeitbare JSON-Datei.
+        </p>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+

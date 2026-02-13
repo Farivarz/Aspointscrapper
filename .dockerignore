@@ -1,0 +1,19 @@
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+.git/
+.gitignore
+.DS_Store
+
+debug/
+
+# Large generated artefacts and logs
+*.log
+*.txt
+
+# Journeys are mounted as a runtime volume instead of baked into the image
+journeys/
+

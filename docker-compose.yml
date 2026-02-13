@@ -1,0 +1,18 @@
+version: "3.9"
+
+services:
+  web:
+    build: .
+    container_name: clickbot2-web
+    ports:
+      - "5020:5020"
+    volumes:
+      # Share journeys between host and container so Windows tools can write
+      # into this folder and the web UI can read them.
+      - ./journeys:/app/journeys
+    environment:
+      - FLASK_APP=webapp:create_app
+      - FLASK_RUN_HOST=0.0.0.0
+      - FLASK_RUN_PORT=5020
+    restart: unless-stopped
+

@@ -1,0 +1,28 @@
+Control Identifiers:
+
+Dialog - 'pioERP - Broszio Produktivumgebung'    (L-8, T-8, R1928, B1040)
+['Dialog', 'pioERP - Broszio Produktivumgebung', 'pioERP - Broszio ProduktivumgebungDialog']
+child_window(title="pioERP - Broszio Produktivumgebung", control_type="Window")
+   | 
+   | TitleBar - ''    (L16, T-5, R1920, B23)
+   | ['TitleBar']
+   |    | 
+   |    | Menu - 'System'    (L0, T0, R22, B22)
+   |    | ['SystemMenu', 'Menu', 'System', 'System0', 'System1']
+   |    | child_window(title="System", auto_id="MenuBar", control_type="MenuBar")
+   |    |    | 
+   |    |    | MenuItem - 'System'    (L0, T0, R22, B22)
+   |    |    | ['MenuItem', 'SystemMenuItem', 'System2']
+   |    |    | child_window(title="System", control_type="MenuItem")
+   |    | 
+   |    | Button - 'Minimize'    (L1779, T0, R1826, B22)
+   |    | ['Button', 'Minimize', 'MinimizeButton', 'Button0', 'Button1']
+   |    | child_window(title="Minimize", control_type="Button")
+   |    | 
+   |    | Button - 'Restore'    (L1826, T0, R1872, B22)
+   |    | ['Button2', 'Restore', 'RestoreButton']
+   |    | child_window(title="Restore", control_type="Button")
+   |    | 
+   |    | Button - 'Close'    (L1872, T0, R1920, B22)
+   |    | ['Close', 'Button3', 'CloseButton']
+   |    | child_window(title="Close", control_type="Button")
